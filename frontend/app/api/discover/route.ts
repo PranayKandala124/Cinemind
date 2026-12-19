@@ -69,7 +69,7 @@ function resolveSqliteCatalogPath(): string {
     "C:\\Users\\Administrator\\cinemind\\data\\tmdb_catalog.sqlite",
   ];
   for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
+    if (fs.existsSync(/*turbopackIgnore: true*/ p)) return p;
   }
   return candidates[0];
 }

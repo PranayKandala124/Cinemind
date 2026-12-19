@@ -1,104 +1,74 @@
 import { NextRequest, NextResponse } from "next/server";
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
+function resolvePython(): string {
+const venvPy = path.join(process.cwd(), "..", "backend", ".venv", "Scripts", "python.exe");
+if (fs.existsSync(venvPy)) return venvPy;
+return "python";
+}
+
+async function querySqliteMovie(id: number) {
+const scriptPath = path.join(process.cwd(), "scripts", "offline_catalog.py");
+const { stdout } = await execFileAsync(
+resolvePython(),
+[scriptPath, "--mode", "movie", "--id", String(id)],
+{
+  timeout: 8000,
+  maxBuffer: 2 * 1024 * 1024,
+  env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
+}
+);
+const trimmed = stdout.trim();
+if (!trimmed || trimmed === "null") return null;
+return JSON.parse(trimmed);
+}
 
 export async function GET(
-  _req: NextRequest,
-  context: { params: Promise<{ id: string }> }
+_req: NextRequest,
+context: { params: Promise<{ id: string }> }
 ) {
-  const { id } = await context.params;
-  const apiKey = process.env.TMDB_API_KEY;
+const { id: rawId } = await context.params;
+const id = Number(rawId);
+if (!Number.isInteger(id) || id <= 0) {
+return NextResponse.json({ error: "Invalid movie id" }, { status: 400 });
+}
 
-  if (!apiKey) {
-    return NextResponse.json(
-      { error: "TMDB_API_KEY is missing in .env.local" },
-      { status: 500 }
-    );
-  }
+if (process.env.TMDB_OFFLINE === "1" || !process.env.TMDB_API_KEY) {
+try {
+  const movie = await querySqliteMovie(id);
+  if (!movie) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  return NextResponse.json(movie);
+} catch (err) {
+  return NextResponse.json(
+    { error: "Offline catalog error", detail: err instanceof Error ? err.message : String(err) },
+    { status: 500 }
+  );
+}
+}
 
-  try {
-    const url = `https://api.themoviedb.org/3/movie/${encodeURIComponent(
-      id
-    )}?api_key=${apiKey}&append_to_response=videos,images,credits`;
-
-    const res = await fetch(url, { cache: "no-store" });
-    if (!res.ok) {
-      return NextResponse.json(
-        { error: `TMDB returned ${res.status}` },
-        { status: res.status }
-      );
-    }
-
-    const data = await res.json();
-
-    const trailers = (data.videos?.results ?? [])
-      .filter((v: { site: string }) => v.site === "YouTube")
-      .sort((a: { type: string }, b: { type: string }) =>
-        a.type === "Trailer" ? -1 : b.type === "Trailer" ? 1 : 0
-      )
-      .slice(0, 6)
-      .map((v: { id: string; key: string; name: string; type: string }) => ({
-        id: v.id,
-        key: v.key,
-        name: v.name,
-        type: v.type,
-      }));
-
-    const backdrops = (data.images?.backdrops ?? [])
-      .slice(0, 12)
-      .map((img: { file_path: string }) => ({
-        url: `https://image.tmdb.org/t/p/w780${img.file_path}`,
-        fullUrl: `https://image.tmdb.org/t/p/original${img.file_path}`,
-      }));
-
-    const posters = (data.images?.posters ?? [])
-      .slice(0, 8)
-      .map((img: { file_path: string }) => ({
-        url: `https://image.tmdb.org/t/p/w500${img.file_path}`,
-        fullUrl: `https://image.tmdb.org/t/p/original${img.file_path}`,
-      }));
-
-    const cast = (data.credits?.cast ?? [])
-      .slice(0, 8)
-      .map(
-        (c: {
-          id: number;
-          name: string;
-          character: string;
-          profile_path: string | null;
-        }) => ({
-          id: c.id,
-          name: c.name,
-          character: c.character,
-          photo: c.profile_path
-            ? `https://image.tmdb.org/t/p/w185${c.profile_path}`
-            : null,
-        })
-      );
-
-    return NextResponse.json({
-      id: data.id,
-      title: data.title,
-      overview: data.overview || "No synopsis available.",
-      tagline: data.tagline || "",
-      releaseDate: data.release_date || "TBA",
-      runtime: data.runtime || null,
-      rating: typeof data.vote_average === "number" ? data.vote_average : null,
-      voteCount: data.vote_count || 0,
-      language: data.original_language || "",
-      genres: (data.genres ?? []).map((g: { name: string }) => g.name),
-      backdropUrl: data.backdrop_path
-        ? `https://image.tmdb.org/t/p/original${data.backdrop_path}`
-        : null,
-      posterUrl: data.poster_path
-        ? `https://image.tmdb.org/t/p/original${data.poster_path}`
-        : null,
-      trailers,
-      backdrops,
-      posters,
-      cast,
-    });
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to load movie details.";
-    return NextResponse.json({ error: message }, { status: 500 });
-  }
+try {
+const res = await fetch(
+  `https://api.themoviedb.org/3/movie/${encodeURIComponent(String(id))}?api_key=${process.env.TMDB_API_KEY}`,
+  { cache: "no-store", signal: AbortSignal.timeout(4000) }
+);
+if (!res.ok) throw new Error(`TMDB ${res.status}`);
+const data = await res.json();
+return NextResponse.json({ ...data, source: "tmdb" });
+} catch {
+try {
+  const movie = await querySqliteMovie(id);
+  if (!movie) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  return NextResponse.json(movie);
+} catch (err) {
+  return NextResponse.json(
+    { error: "Offline catalog error", detail: err instanceof Error ? err.message : String(err) },
+    { status: 500 }
+  );
+}
+}
 }
