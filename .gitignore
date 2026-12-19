@@ -5,3 +5,6 @@ frontend/.cache/
 backend/.venv/
 
 backend/get-pip.py
+
+exports/
+
