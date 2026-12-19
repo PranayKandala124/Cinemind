@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -81,7 +81,7 @@ function resolvePythonBin(): string {
     "python",
   ];
   for (const p of candidates) {
-    if (p === "python" || fs.existsSync(p)) return p;
+    if (p === "python" || fs.existsSync(/*turbopackIgnore: true*/ p)) return p;
   }
   return "python";
 }
