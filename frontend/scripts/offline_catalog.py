@@ -67,6 +67,32 @@ def _load_movie_details(con: sqlite3.Connection, movie_id: int) -> dict:
     }
 
 
+def _load_movie_details_map(con: sqlite3.Connection, movie_ids: list[int]) -> dict[int, dict]:
+    if not movie_ids:
+        return {}
+    placeholders = ",".join("?" for _ in movie_ids)
+    try:
+        rows = con.execute(
+            f"""
+            SELECT id, release_date, vote_average, poster_path
+            FROM movie_details
+            WHERE id IN ({placeholders})
+            """,
+            movie_ids,
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+
+    details_map: dict[int, dict] = {}
+    for mid, release_date, vote_average, poster_path in rows:
+        details_map[mid] = {
+            "release_date": release_date or "",
+            "rating": vote_average if vote_average is not None else None,
+            "poster_path": poster_path,
+        }
+    return details_map
+
+
 def trending(page: int, page_size: int = 20) -> dict:
     offset = (page - 1) * page_size
     con = open_db()
@@ -77,6 +103,7 @@ def trending(page: int, page_size: int = 20) -> dict:
             "SELECT id, original_title, popularity FROM tmdb_movies WHERE adult=0 ORDER BY popularity DESC, id ASC LIMIT ? OFFSET ?",
             (page_size, offset),
         ).fetchall()
+        details_map = _load_movie_details_map(con, [r[0] for r in rows])
     finally:
         con.close()
 
@@ -85,12 +112,16 @@ def trending(page: int, page_size: int = 20) -> dict:
     movies = []
     for movie_id, title, pop in rows:
         meta = enrich.get(str(movie_id), {})
+        details = details_map.get(movie_id, {})
+        poster_path = details.get("poster_path") or meta.get("poster_path")
+        release_date = details.get("release_date") or meta.get("release_date") or ""
+        rating = details.get("rating") if details.get("rating") is not None else meta.get("rating")
         movies.append({
             "id": movie_id,
             "title": meta.get("title") or title,
-            "posterUrl": poster_for(movie_id, meta.get("poster_path")),
-            "releaseDate": meta.get("release_date") or "",
-            "rating": meta.get("rating"),
+            "posterUrl": poster_for(movie_id, poster_path),
+            "releaseDate": release_date,
+            "rating": rating,
             "popularity": pop,
         })
     return {"total": total, "movies": movies}
