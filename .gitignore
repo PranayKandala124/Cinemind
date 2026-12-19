@@ -10,3 +10,6 @@ exports/
 
 
 data/catalog_enrichment.json
+
+frontend/next-out.log
+frontend/next-err.log
