@@ -8,3 +8,5 @@ backend/get-pip.py
 
 exports/
 
+
+data/catalog_enrichment.json
