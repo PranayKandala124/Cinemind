@@ -332,7 +332,7 @@ return (
                       />
                     ) : (
                       <div className="w-10 h-10 rounded-full bg-indigo-900/70 flex items-center justify-center text-xs font-bold text-slate-300 shrink-0">
-                        {c.name.slice(0, 1)}
+                        {((typeof c === "string" ? c : c?.name) ?? "?").slice(0, 1)}
                       </div>
                     )}
                     <div className="min-w-0">
